@@ -1,0 +1,500 @@
+---
+title: "Cardiovascular Analysis"
+author: "Emily Nischwitz"
+date: today
+format:
+  pdf:
+    documentclass: report
+    toc: true
+    number-sections: true
+    geometry: margin=2.5cm
+    fontsize: 11pt
+    fig-pos: "H"
+    fig-cap-location: bottom
+    tbl-cap-location: top
+execute:
+  echo: false
+  warning: false
+  message: false
+fig-width: 6
+fig-height: 4
+fig-align: center
+---
+
+# Introduction {.unnumbered}
+
+Cardiovascular disease accounts for approximately 1 out of 3 global deaths. There are a number of underlying factors which influence the development of cardiovascular disease. This report explores what factors might be associated with cardiovascular disease. Chapters 1 and 2 focus on data preparation and removal of implausible values. Chapters 3 through 10 explore various factors (BMI, age, sex, glucose levels) in the context of cardiovascular disease. The final section is the conclusion which summarizes potential conclusions that can be drawn from this analysis.
+
+```{r}
+#Call libraries
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(patchwork)
+
+#Read in data
+data <- read.csv("data_cardio.csv", sep = ";")
+```
+
+# Transform data types (Task 1)
+
+Variables were converted to appropriate data types, categorical variables were given factor labels, and age was converted from days to years.
+
+```{r}
+#Assign appropriate data types and labels.
+data <- data |>
+  mutate(
+    id = as.character(id),
+    age = as.numeric(age),
+    gender = factor(
+      gender,
+      levels = c(1, 2),
+      labels = c("Male", "Female")
+    ),
+    height = as.numeric(height),
+    weight = as.numeric(weight),
+    ap_hi = as.numeric(ap_hi),
+    ap_lo = as.numeric(ap_lo),
+    cholesterol = factor(
+      cholesterol,
+      levels = c(1, 2, 3),
+      labels = c("Normal", "Above normal", "Well above normal")
+    ),
+    gluc = factor(
+      gluc,
+      levels = c(1, 2, 3),
+      labels = c("Normal", "Above normal", "Well above normal")
+    ),
+    smoke = factor(
+      smoke,
+      levels = c(0, 1),
+      labels = c("Non-smoker", "Smoker")
+    ),
+    alco = factor(
+      alco,
+      levels = c(0, 1),
+      labels = c("No EtOH Intake", "EtOH Intake")
+    ),
+    active = factor(
+      active,
+      levels = c(0, 1),
+      labels = c("Not Active", "Active")
+    ),
+    cardio = factor(
+      cardio,
+      levels = c(0, 1),
+      labels = c("Absent", "Present")
+    ),
+    
+  )
+
+data <- data |>
+  mutate(age = age / 365)
+```
+
+```{r}
+#| label: tbl-data-types
+#| tbl-cap: "Overview of variable data types following data transformation."
+#Table summarizing assigned data types
+data.frame(
+  Variable = names(data),
+  `Data type` = sapply(data, class),
+  check.names = FALSE
+) |>
+  knitr::kable(row.names = FALSE)
+```
+
+# Remove outliers (Task 2)
+
+Implausible values were replaced with missing values.
+
+```{r}
+#Clinically sound upper and lower limits were assigned to each variable.
+data <- data |>
+  mutate(
+    outlier_age = age < 0 | age > 125,
+    outlier_height = height < 125 | height > 225,
+    outlier_weight = weight < 30 | weight > 200,
+    outlier_ap_hi = ap_hi < 60 | ap_hi > 350,
+    outlier_ap_lo = ap_lo < 25 | ap_lo > 150
+  )
+#Variables outside of boundaries replaced with NA
+data_clean <- data |>
+  mutate(
+    age = if_else(outlier_age, NA_real_, age),
+    height = if_else(outlier_height, NA_real_, height),
+    weight = if_else(outlier_weight, NA_real_, weight),
+    ap_hi = if_else(outlier_ap_hi, NA_real_, ap_hi),
+    ap_lo = if_else(outlier_ap_lo, NA_real_, ap_lo)
+  )
+#Clean data set with only original columns with NA maintained
+data_clean <- data_clean |>
+  select(-starts_with("outlier_"))
+```
+
+```{r}
+#Table describing amount of variables removed
+#| label: tbl-outliers
+#| tbl-cap: "Overview of implausible value removal"
+data |>
+  summarise(
+    Age = sum(outlier_age, na.rm = TRUE), 
+    Height = sum(outlier_height, na.rm = TRUE),
+    Weight = sum(outlier_weight, na.rm = TRUE),
+    `Systolic BP` = sum(outlier_ap_hi, na.rm = TRUE),
+    `Diastolic BP` = sum(outlier_ap_lo, na.rm = TRUE)
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "NA Totals (n)"
+  ) |>
+  mutate(
+    Unit = c("years", "cm", "kg", "mmHg", "mmHg"),
+    `Lower threshold` = c(0, 125, 30, 60, 25),
+    `Upper threshold` = c(125, 225, 200, 350, 150)
+  ) |>
+  select(
+    Variable, Unit, `Lower threshold`,
+    `Upper threshold`, `NA Totals (n)`
+  ) |>
+  knitr::kable(row.names = FALSE)
+```
+
+# BMI and summary table for both cardiovascular disease groups (Task 3)
+
+BMI was calculated and the distribution of BMI was compared between patients with (present) and without (absent) cardiovascular disease. The patients with cardiovascular disease had a higher median and mean BMI.
+
+```{r}
+#Calculation of BMI
+data_clean <- data_clean |>
+  mutate(
+    bmi = weight / (height/100)^2
+  )
+```
+
+```{r}
+#| label: tbl-bmi
+#| tbl-cap: "Summary of BMI by cardiovascular disease status"
+#Table summarizing BMI by cardio groups
+aggregate(bmi ~ cardio, data = data_clean, FUN = summary) |>
+  (\(x) do.call(data.frame, x))() |>
+  knitr::kable(
+    digits = 2,
+    row.names = FALSE,
+    col.names = c("Cardio", "Min", "Q1", "Median",
+                  "Mean", "Q3", "Max")
+  )
+```
+
+```{r}
+#| label: fig-bmi
+#| fig-cap: "Distribution of BMI by cardiovascular disease status"
+#Creation of box plots of BMI by cardio groups
+
+ggplot(data_clean, aes(x = cardio, y = bmi, fill = cardio)) +
+  geom_boxplot(alpha = 0.4, na.rm = TRUE) +
+  scale_fill_manual(values = c(
+    "Absent" = "#00468B",
+    "Present" = "#AD002A"
+  )) +
+  labs(
+    x = "Cardiovascular disease",
+    y = "BMI (kg/m²)"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "none")
+```
+
+# Correlation of systolic blood pressure and BMI by cardiovascular disease status (Task 4)
+
+There was a weak but statistically significant positive correlation between BMI and systolic blood pressure in patients with (r = 0.212, p \< 0.001) and without (r = 0.241, p \< 0.001) cardiovascular disease. Additionally, the linear regression suggests that participants with cardiovascular disease exhibit higher systolic blood pressure at comparable BMI values.
+
+```{r}
+#| label: fig-bmi-sysbp
+#| fig-cap: "Scatterplot of BMI and systolic blood pressure by cardiovascular disease group. Solid lines represent linear regression fits, shaded areas indicate 95% confidence intervals"
+#Creation of scatter plot with linear regression lines
+ggplot(data_clean, aes(x = bmi, y = ap_hi, colour = cardio)) +
+  geom_point(alpha = 0.1, na.rm = TRUE) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  scale_colour_manual(values = c(
+    "Absent" = "#00468B",
+    "Present" = "#AD002A"))+
+  labs(
+    x = "BMI (kg/m²)",
+    y = "Systolic BP (mmHg)",
+    colour = "Cardiovascular disease")+
+  theme_minimal(base_size = 14)
+```
+
+```{r}
+#| label: tbl-bmi-systolic
+#| tbl-cap: "Pearson's correlation between BMI and systolic blood pressure"
+#Calculation of Pearson's correlation of BMI and systolic BP per cardio group
+data_clean |>
+  group_by(cardio) |>
+  summarise(
+    `Pearson's r` = cor.test(bmi, ap_hi)$estimate,
+    `Lower 95% CI` = cor.test(bmi, ap_hi)$conf.int[1],
+    `Upper 95% CI` = cor.test(bmi, ap_hi)$conf.int[2],
+    `p-value` = format.pval(
+      cor.test(bmi, ap_hi)$p.value,
+      digits = 3,
+      eps = 0.001
+    )
+  ) |>
+  knitr::kable(
+    digits = 3,
+    row.names = FALSE
+  )
+```
+
+# Correlation of diastolic blood pressure and BMI by cardiovascular disease status (Task 5)
+
+There was a weak but statistically significant positive correlation between BMI and diastolic blood pressure in patients with (r = 0.165, p \< 0.001) and without (r = 0.229, p \< 0.001) cardiovascular disease. Additionally, the linear regression suggests that participants with cardiovascular disease exhibit higher diastolic blood pressure at comparable BMI values, mirroring the findings for systolic blood pressure.
+
+```{r}
+#| label: fig-bmi-dibp
+#| fig-cap: "Scatterplot of BMI and diastolic blood pressure by cardiovascular disease group. Solid lines represent linear regression fits, shaded areas indicate 95% confidence intervals"
+#Creation of scatter plot with linear regression lines
+ggplot(data_clean, aes(x = bmi, y = ap_lo, colour = cardio)) +
+  geom_point(alpha = 0.1, na.rm = TRUE) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  scale_colour_manual(values = c(
+    "Absent" = "#00468B",
+    "Present" = "#AD002A"))+
+  labs(
+    x = "BMI (kg/m²)",
+    y = "Diastolic BP (mmHg)",
+    colour = "Cardiovascular disease")+
+  theme_minimal(base_size = 14)
+```
+
+```{r}
+#| label: tbl-bmi-diastolic
+#| tbl-cap: "Pearson's correlation between BMI and diastolic blood pressure"
+#Calculation of pearson correlation of BMI and diastolic BP per cardio group
+data_clean |>
+  group_by(cardio) |>
+  summarise(
+    `Pearson's r` = cor.test(bmi, ap_lo)$estimate,
+    `Lower 95% CI` = cor.test(bmi, ap_lo)$conf.int[1],
+    `Upper 95% CI` = cor.test(bmi, ap_lo)$conf.int[2],
+    `p-value` = format.pval(
+      cor.test(bmi, ap_lo)$p.value,
+      digits = 3,
+      eps = 0.001
+    )
+  ) |>
+  knitr::kable(
+    digits = 3,
+    row.names = FALSE
+  )
+```
+
+# BMI quartiles and visual distribution (Task 6)
+
+```{r}
+#| label: tbl-bmi-quantiles
+#| tbl-cap: "Distribution of BMI quartiles"
+#| fig-align: center
+
+#Calculation of BMI quantiles
+data.frame(
+  Quantile = c("Minimum", "25th percentile", "Median",
+               "75th percentile", "Maximum"),
+  `BMI (kg/m²)` = quantile(data_clean$bmi, na.rm = TRUE),
+  check.names = FALSE
+) |>
+  knitr::kable(
+    digits = 2,
+    row.names = FALSE
+  )
+```
+
+```{r}
+#Creation of BMI quartile data categories for each patient
+data_clean <- data_clean |>
+  mutate(
+    bmi_group = case_when(
+      bmi < 23.87511 ~ "BMI-Q1",
+      bmi < 26.19619   ~ "BMI-Q2",
+      bmi < 30.10381   ~ "BMI-Q3",
+      bmi >= 30.10381  ~ "BMI-Q4"
+    )
+  )
+```
+
+```{r}
+#| label: fig-bmi-cat
+#| fig-cap: "BMI quartiles of patients with (Present) and without (Absent) cardiovascular disease. Q1-4 represent quartiles 1 to 4."
+#Creat grouped bar plot with BMI quartiles plotted
+ggplot(data_clean, aes(x = bmi_group, fill = cardio)) +
+  geom_bar(position = "dodge") +
+  scale_fill_manual(values = c(
+    "Absent" = "#00468B",
+    "Present" = "#AD002A"
+  )) +
+  scale_x_discrete(na.translate = FALSE) +
+  labs(
+    x = "BMI quartiles",
+    y = "Number of participants",
+    fill = "Cardiovascular disease",
+  ) +
+  theme_minimal(base_size = 14) +
+    theme(legend.position = "top",
+    legend.title = element_blank()
+    )
+```
+
+# Age distribution in patients with and without cardiovascular disease (Task 7)
+
+Patients with cardiovascular disease had an overall higher median age than those without cardiovascular disease
+
+```{r}
+#| label: fig-age-box
+#| fig-cap: "Age distribution of patients with (Present) and without (Absent) cardiovascular disease"
+#Create box plot for age distribution by cardio group
+ggplot(data_clean, aes(x = cardio, y = age, fill = cardio)) +
+  geom_boxplot(alpha = 0.4, na.rm = TRUE) +
+  scale_fill_manual(values = c("#00468B", "#AD002A")) +
+
+  labs(
+    x = "Cardiovascular disease",
+    y = "Age (years)",
+    fill = "Cardiovascular disease"
+  ) +
+  theme_minimal(base_size = 14)
+```
+
+# Age distribution in patients with and without cardiovascular disease, separated by sex (Task 8)
+
+```{r}
+#| label: fig-agesex-box
+#| fig-cap: "Age distribution of patients with (Present) and without (Absent) cardiovascular disease, separated by sex"
+
+#Create box plot for age distribution by cardio group, now separating by sex
+ggplot(data_clean, aes(x = gender, y = age, fill = cardio)) +
+  geom_boxplot(alpha = 0.4, na.rm = TRUE) +
+  scale_fill_manual(values = c("#00468B", "#AD002A")) +
+  labs(
+    x = "Gender",
+    y = "Age (years)",
+    fill = "Cardiovascular disease"
+  ) +
+  theme_minimal(base_size = 14)
+```
+
+# Age distribution in patients with and without cardiovascular disease and glucose levels (Task 9)
+
+```{r}
+#| label: fig-agesexgluc-box
+#| fig-cap: "Age distribution of patients with variable cardiovascular disease status and glucose levels"
+#| fig-width: 10
+#| fig-height: 4
+#Create facetted box plot for age distribution by cardio group with glucose, faceted by sex
+ggplot(data_clean, aes(x = gluc, y = age, fill = cardio)) +
+  geom_boxplot(alpha = 0.4, na.rm = TRUE) +
+  facet_wrap(~ gender) +
+  scale_fill_manual(values = c("#00468B", "#AD002A")) +
+  labs(
+    x = "Glucose Levels",
+    y = "Age (years)",
+    fill = "Cardiovascular disease"
+  ) +
+  scale_x_discrete(labels = c(
+    "Normal" = "Normal",
+    "Above normal" = "Above\nnormal",
+    "Well above normal" = "Well above\nnormal"
+  )) +
+  theme_minimal(base_size = 14)
+```
+
+# Evaluation of further risk factors for cardiovascular disease (Task 10)
+
+Three factors were evaluated as potential risk factors for cardiovascular disease, smoking status, alcohol consumption, and activity level. Lack of physical activity was the only factor significantly associated with cardiovascular disease. (χ² = 6.951, p-value = 0.008).
+
+```{r}
+#| label: fig-otherfactors
+#| fig-cap: "Evaluation of additional potential risk factors for cardiovascular disease. Smoking status (A), alcohol (EtOH) consumption (B), and activity level (C) were evaluated as potential risk factors."
+#| fig-width: 10
+#Create 3 plots smoking, alcohol consumption and activity level split by cardiovascular disease status
+p1 <- ggplot(data_clean, aes(x = smoke, fill = cardio)) +
+  geom_bar(position = "dodge") +
+  scale_fill_manual(values = c("#00468B", "#AD002A")) +
+  labs(
+    x = "Smoking Status",
+    y = "Number of participants",
+    fill = "Cardiovascular disease"
+  ) +
+  theme_minimal()
+
+p2 <- ggplot(data_clean, aes(x = alco, fill = cardio)) +
+  geom_bar(position = "dodge") +
+  scale_fill_manual(values = c("#00468B", "#AD002A")) +
+  labs(
+    x = "Alcohol consumption",
+    y = "Number of participants",
+    fill = "Cardiovascular disease"
+  ) +
+  theme_minimal()
+
+p3 <- ggplot(data_clean, aes(x = active, fill = cardio)) +
+  geom_bar(position = "dodge") +
+  scale_fill_manual(values = c("#00468B", "#AD002A")) +
+  labs(
+    x = "Activity Level",
+    y = "Number of participants",
+    fill = "Cardiovascular disease"
+  ) +
+  theme_minimal()
+  
+#create paneled figures using patchwork package, creating equal labels and y-axis
+(p1 | p2 | p3) +
+  plot_layout(
+    guides = "collect", 
+    axes = "collect_y", 
+    axis_titles = "collect_y") +
+  plot_annotation(tag_levels = "A") &
+  scale_y_continuous(limits = c(0,2500))
+```
+
+```{r}
+#Conduct chi-squared test for association between smoking, alcohol consumption, and activity level and cardiovascular disease
+chi_smoke <- chisq.test(table(data_clean$smoke, data_clean$cardio))
+chi_alco <- chisq.test(table(data_clean$alco, data_clean$cardio))
+chi_active <- chisq.test(table(data_clean$active, data_clean$cardio))
+```
+
+```{r}
+#| label: tbl-risk-factors
+#| tbl-cap: "Chi-squared tests of association between potential risk factors and cardiovascular disease status."
+
+
+#Summarize chi-squared test results
+data.frame(
+  `Risk factor` = c("Smoking", "Alcohol consumption", "Physical activity"),
+  `Chi-squared` = c(
+    chi_smoke$statistic,
+    chi_alco$statistic,
+    chi_active$statistic
+  ),
+  `p-value` = format.pval(
+    c(chi_smoke$p.value, chi_alco$p.value, chi_active$p.value),
+    digits = 3,
+    eps = 0.001
+  ),
+  check.names = FALSE
+) |>
+  knitr::kable(digits = 3, row.names = FALSE)
+```
+
+# Conclusion {.unnumbered}
+
+Within this analysis the following factors were considered as potential risk factors for cardiovascular disease: BMI, blood pressure (systolic and diastolic), age, sex/gender, glucose levels, and patient life style factors, including smoking status, alcohol consumption, and physical activity.
+
+There was an overall higher median and mean BMI in patients with cardiovascular disease (Table 3.1 and Figure 3.1). There was a week positive correlation between blood pressure and BMI, with a stronger correlation between BMI and patients without cardiovascular disease (Table/Figure 4.1 and Table/Figure 5.1). Thus suggesting higher blood pressure, at comparable BMI values, in cardiovascular patients. When BMI was divided into quartiles, patients without cardiovascular disease are in a higher proportion in quartiles one and two, and those with cardiovascular disease are in a higher proportion in quartiles three and four (Table/Figure 6.1).
+
+Patients with cardiovascular disease had an overall higher median and mean age (Figure 7.1) in both sexes (Figure 8.1). Both male and female patients that do not have cardiovascular disease had a trend of increased age with increased glucose levels. In contrast, among patients with cardiovascular disease, increasing glucose levels were associated with slight trends towards increasing and decreasing age in male and female patients, respectively. (Figure 9.1).
+
+Finally, when lifestyle factors were evaluated (Figure 10.1) physical activity was the only factor to show significant association with the cardiovascular disease status (Table 10.1). However, as these were binary responses, future studies investigating the intensity of smoking, alcohol consumption, and physical activity could lead to more conclusive results.
